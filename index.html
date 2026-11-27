@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QRコード作成</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#222; --accent:#2f6fed; --border:#d5d8de; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Hiragino Sans", "Yu Gothic", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; margin: 0 0 16px; }
+  .layout { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+  @media (max-width: 700px) { .layout { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border-radius:12px; padding:16px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  label { display:block; font-size:.85rem; font-weight:600; margin:12px 0 4px; }
+  label:first-child { margin-top:0; }
+  textarea, select, input[type=number] { width:100%; padding:8px; border:1px solid var(--border); border-radius:8px; font-size:1rem; font-family:inherit; }
+  textarea { height:130px; resize:vertical; }
+  .row { display:flex; gap:12px; }
+  .row > div { flex:1; }
+  input[type=color] { width:100%; height:38px; border:1px solid var(--border); border-radius:8px; padding:2px; background:#fff; }
+  .preview { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:300px; }
+  canvas { max-width:100%; height:auto; image-rendering:pixelated; border:1px solid var(--border); }
+  .buttons { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; justify-content:center; }
+  button { padding:9px 16px; border:none; border-radius:8px; background:var(--accent); color:#fff; font-size:.95rem; cursor:pointer; }
+  button.sub { background:#eef1f6; color:var(--text); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .msg { color:#c0392b; font-size:.9rem; margin-top:8px; min-height:1.2em; text-align:center; }
+  .info { color:#666; font-size:.8rem; margin-top:8px; text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>QRコード作成</h1>
+  <div class="layout">
+    <section class="card">
+      <label for="text">テキスト / URL</label>
+      <textarea id="text" placeholder="https://example.com">https://example.com</textarea>
+
+      <div class="row">
+        <div>
+          <label for="ecc">誤り訂正レベル</label>
+          <select id="ecc">
+            <option value="L">L(約7%)</option>
+            <option value="M" selected>M(約15%)</option>
+            <option value="Q">Q(約25%)</option>
+            <option value="H">H(約30%)</option>
+          </select>
+        </div>
+        <div>
+          <label for="size">サイズ(px)</label>
+          <input type="number" id="size" value="320" min="100" max="2000" step="10">
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="fg">前景色</label>
+          <input type="color" id="fg" value="#000000">
+        </div>
+        <div>
+          <label for="bg">背景色</label>
+          <input type="color" id="bg" value="#ffffff">
+        </div>
+        <div>
+          <label for="margin">余白(セル)</label>
+          <input type="number" id="margin" value="4" min="0" max="20">
+        </div>
+      </div>
+    </section>
+
+    <section class="card preview">
+      <canvas id="canvas" width="320" height="320"></canvas>
+      <div class="msg" id="msg"></div>
+      <div class="info" id="info"></div>
+      <div class="buttons">
+        <button id="dlPng">PNGで保存</button>
+        <button id="dlSvg" class="sub">SVGで保存</button>
+        <button id="copy" class="sub">画像をコピー</button>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+  // 日本語などをUTF-8で扱う
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+
+  const $ = id => document.getElementById(id);
+  const canvas = $('canvas');
+  const ctx = canvas.getContext('2d');
+  let current = null; // { qr, count, margin, fg, bg }
+
+  function render() {
+    const text = $('text').value;
+    const msg = $('msg');
+    msg.textContent = '';
+    $('info').textContent = '';
+    const buttons = ['dlPng', 'dlSvg', 'copy'].map($);
+
+    if (!text) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      current = null;
+      buttons.forEach(b => b.disabled = true);
+      return;
+    }
+
+    let qr;
+    try {
+      qr = qrcode(0, $('ecc').value); // 0 = 型番自動
+      qr.addData(text);
+      qr.make();
+    } catch (e) {
+      msg.textContent = 'データが長すぎてQRコードにできません。文字数を減らすか、誤り訂正レベルを下げてください。';
+      current = null;
+      buttons.forEach(b => b.disabled = true);
+      return;
+    }
+
+    const size = Math.min(2000, Math.max(100, parseInt($('size').value) || 320));
+    const margin = Math.max(0, parseInt($('margin').value) || 0);
+    const fg = $('fg').value, bg = $('bg').value;
+    const count = qr.getModuleCount();
+    const total = count + margin * 2;
+    const cell = Math.max(1, Math.floor(size / total));
+    const px = cell * total;
+
+    canvas.width = px;
+    canvas.height = px;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, px, px);
+    ctx.fillStyle = fg;
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.isDark(r, c)) ctx.fillRect((c + margin) * cell, (r + margin) * cell, cell, cell);
+      }
+    }
+    canvas.style.width = Math.min(px, 360) + 'px';
+
+    current = { qr, count, margin, fg, bg };
+    buttons.forEach(b => b.disabled = false);
+    $('info').textContent = `型番 ${qr.typeNumber ? qr.typeNumber : ''} / ${count}×${count}セル / ${px}×${px}px`;
+  }
+
+  function download(href, name) {
+    const a = document.createElement('a');
+    a.href = href; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  $('dlPng').onclick = () => {
+    if (current) download(canvas.toDataURL('image/png'), 'qrcode.png');
+  };
+
+  $('dlSvg').onclick = () => {
+    if (!current) return;
+    const { qr, count, margin, fg, bg } = current;
+    const total = count + margin * 2;
+    let path = '';
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.isDark(r, c)) path += `M${c + margin},${r + margin}h1v1h-1z`;
+      }
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges">` +
+      `<rect width="${total}" height="${total}" fill="${bg}"/><path d="${path}" fill="${fg}"/></svg>`;
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    download(url, 'qrcode.svg');
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  $('copy').onclick = () => {
+    if (!current) return;
+    canvas.toBlob(async blob => {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        $('msg').style.color = '#2e7d32';
+        $('msg').textContent = 'コピーしました';
+      } catch (e) {
+        $('msg').style.color = '#c0392b';
+        $('msg').textContent = 'コピーに失敗しました。PNG保存をご利用ください。';
+      }
+      setTimeout(() => { $('msg').textContent = ''; $('msg').style.color = '#c0392b'; }, 2000);
+    });
+  };
+
+  ['text', 'ecc', 'size', 'fg', 'bg', 'margin'].forEach(id => $(id).addEventListener('input', render));
+  render();
+</script>
+</body>
+</html>
